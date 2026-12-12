@@ -100,7 +100,7 @@ describe('booking service', () => {
 
     expect(result).toEqual([confirmedBooking]);
     expect(bookingModel.find).toHaveBeenCalledWith({ user: userId });
-    expect(query.populate).toHaveBeenCalledWith('event', 'title description venue eventDate ticketPrice');
+    expect(query.populate).toHaveBeenCalledWith('event', 'title description venue eventDate ticketPrice totalSeats availableSeats');
     expect(query.sort).toHaveBeenCalledWith({ createdAt: -1 });
   });
 
@@ -126,6 +126,11 @@ describe('booking service', () => {
     await expect(getBookingById(bookingId, userId)).rejects.toMatchObject({ statusCode: 404, code: 'BOOKING_NOT_FOUND' });
   });
 
+  it('rejects malformed booking IDs before querying MongoDB', async () => {
+    await expect(getBookingById('bad-id', userId)).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_BOOKING_ID' });
+    expect(bookingModel.findById).not.toHaveBeenCalled();
+  });
+
   it('cancels a booking and restores seats in the same session', async () => {
     const result = await cancelBooking(bookingId, userId);
     const cancelled = { ...confirmedBooking, status: 'CANCELLED' };
@@ -144,10 +149,35 @@ describe('booking service', () => {
     );
   });
 
+  it('allows an ADMIN to cancel another user booking and reads the role in the transaction session', async () => {
+    bookingModel.findById.mockReturnValue(makeQuery({ ...confirmedBooking, user: otherUserId }));
+    await expect(cancelBooking(bookingId, userId)).resolves.toMatchObject({ status: 'CANCELLED' });
+
+    const roleQuery = userModel.findById.mock.results[0].value;
+    expect(userModel.findById).toHaveBeenCalledWith(userId);
+    expect(roleQuery.select).toHaveBeenCalledWith('role');
+    expect(roleQuery.session).toHaveBeenCalledWith(fakeSession);
+  });
+
+  it('returns not found when cancelling a missing booking', async () => {
+    bookingModel.findById.mockReturnValue(makeQuery(null));
+    await expect(cancelBooking(bookingId, userId)).rejects.toMatchObject({ statusCode: 404, code: 'BOOKING_NOT_FOUND' });
+    expect(bookingModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
   it('does not cancel an already cancelled booking', async () => {
     bookingModel.findById.mockReturnValue(makeQuery({ ...confirmedBooking, status: 'CANCELLED' }));
     await expect(cancelBooking(bookingId, userId)).rejects.toMatchObject({ statusCode: 409, code: 'BOOKING_ALREADY_CANCELLED' });
     expect(bookingModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not restore seats when the conditional status transition loses a race', async () => {
+    bookingModel.findOneAndUpdate.mockResolvedValue(null);
+    await expect(cancelBooking(bookingId, userId)).rejects.toMatchObject({ statusCode: 409, code: 'BOOKING_ALREADY_CANCELLED' });
+    expect(bookingModel.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: bookingId, status: 'CONFIRMED' }, expect.any(Object), expect.objectContaining({ session: fakeSession }),
+    );
+    expect(eventModel.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('rejects cancellation by an unauthorized user', async () => {

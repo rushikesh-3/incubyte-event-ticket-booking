@@ -1,14 +1,14 @@
 # Backend architecture
 
-This document describes the backend structure for the assessment project. The backend includes User registration and login, JWT authentication and role authorization, and administrator-managed event CRUD with public event reads. Ticket booking and payments remain future work.
+This document describes the backend structure for the assessment project. The backend includes User registration and login, JWT authentication and role authorization, administrator-managed event CRUD with public event reads, and authenticated ticket booking and cancellation.
 
 ## Current backend snapshot
 
-- `src/app.ts` assembles the Express app and mounts health, authentication, and event routes; `src/server.ts` loads root environment settings, validates JWT configuration, connects to MongoDB, and starts the listener only after both validation and connection succeed.
+- `src/app.ts` assembles the Express app and mounts health, authentication, event, and booking routes; `src/server.ts` loads root environment settings, validates JWT configuration, connects to MongoDB, and starts the listener only after both validation and connection succeed.
 - `src/middleware/authenticate.ts` verifies bearer tokens and attaches the verified subject to a typed optional Express request property. `src/middleware/authorize.ts` checks the user's current role from MongoDB for routes that require role restrictions.
 - `src/models/user.model.ts`, `src/controllers/auth.controller.ts`, `src/services/auth.service.ts`, `src/routes/auth.routes.ts`, `src/validators/auth.validator.ts`, and `src/middleware/error-handler.ts` implement registration and login. Event model, validator, service, controller, and routes implement event management.
 - `src/config/` contains database connection setup; `src/utils/` contains the API error type.
-- `tests/` contains health, database connection, User schema, and registration tests.
+- `tests/` contains health, database connection, User and Booking schema, authentication, authorization, event, and booking tests. Booking transaction unit tests use mocked models and sessions; replica-set integration tests are opt-in through `MONGODB_TEST_URI`.
 - Other future-use folders remain placeholders until their responsibilities are needed.
 - `backend/package.json`, `tsconfig.json`, and `vitest.config.ts` provide the workspace scripts and TypeScript/test configuration.
 
@@ -91,6 +91,8 @@ A root `.env.example` lists `MONGODB_URI`, `PORT`, `JWT_SECRET`, and `JWT_EXPIRE
 - **API endpoints:** use Supertest against the exported Express `app`, as the health test already does. This verifies routing, middleware, validation, controllers, and response formatting without binding a port. Authentication and authorization tests use small test-only protected apps; public registration and login remain mounted without authentication middleware.
 - **Database-dependent behavior:** use an isolated test database with a test-only connection string, reset or clean the relevant collections between tests, and avoid production data and production credentials. Tests should not require MongoDB Atlas. Registration currently uses an isolated model fake that simulates MongoDB's duplicate-key rejection for concurrency tests; login tests use an isolated user-query fake and verify JWTs with the test secret. These tests do not verify a live database connection or index build. A real database integration test remains future work.
 
+Booking service unit tests mock models and the Mongoose transaction wrapper. They verify session propagation, conditional update predicates, and failure propagation; they do not prove that MongoDB rolled back a transaction or protected against actual concurrent writes. `booking.integration.test.ts` runs real rollback and concurrency checks only when `MONGODB_TEST_URI` points at an isolated replica set. Standalone MongoDB does not support multi-document transactions.
+
 Test setup and teardown will own database connections when database tests are introduced; `server.ts` will not be imported by endpoint tests.
 
 ## Registration implementation and future authentication
@@ -113,3 +115,15 @@ Before extending authentication, the project should settle token refresh and cli
 Event listing and detail routes are public. Creating, updating, and deleting events run `authenticate`, then `authorizeRoles(ADMIN)`, then request validation, and finally the controller. The event service owns CRUD operations, rejects malformed MongoDB ObjectIds, and maps missing records to a consistent 404. The model validates persisted values and timestamps each record. On creation the service sets `availableSeats` from `totalSeats`; the validator rejects that field in client input. Event updates accept only supplied editable fields.
 
 Event APIs return `{ events: [...] }` for listing and `{ event: ... }` for single-resource operations. Creation returns 201, updates return 200, and deletion returns 204. Expected input, ID, and missing-resource errors use the common API error response; unexpected persistence failures flow to centralized error handling.
+
+## Booking API and transaction flow
+
+Booking routes require `authenticate`; the user ID always comes from `request.authenticatedUser.id`. The create validator accepts only `eventId` and a positive integer `quantity`, so client-supplied user identity, amount, or status is rejected. The service calculates `totalAmount` from the event's current price and stores new bookings as `CONFIRMED`.
+
+`POST /api/bookings` runs sequentially inside `mongoose.connection.transaction()`: it reads the event with the transaction session, rejects missing or past events, conditionally decrements seats only when `availableSeats >= quantity`, then creates the booking with the same session. A failed booking insert throws out of the callback so the transaction wrapper aborts the seat update. Session options are passed explicitly on each database operation; transaction parallelism is not used.
+
+`GET /api/bookings/my` filters by the authenticated user ID, populates only useful event fields, and sorts newest first. `GET /api/bookings/:id` and `PATCH /api/bookings/:id/cancel` allow the owner or the user's current database role `ADMIN`; the role check uses the User model rather than a role supplied in the token or request. Password fields are not populated.
+
+Cancellation reads and changes the booking inside one transaction. The status update filters for `CONFIRMED`; only after it succeeds does a conditional Event update restore the quantity. Its `$expr` predicate prevents `availableSeats` from exceeding `totalSeats`. If either step fails, the callback throws and the transaction aborts. The status predicate plus transaction retry behavior prevents a second concurrent cancellation from restoring the same seats again.
+
+The booking endpoints return `{ booking }` for create, detail, and cancel operations, and `{ bookings }` for the current user's list. Create returns 201; reads and cancellation return 200. Insufficient seats and cancellation conflicts use 409 API errors. Real rollback and concurrency guarantees still require verification against a replica-set or sharded MongoDB deployment; mocked tests alone cannot establish those guarantees.

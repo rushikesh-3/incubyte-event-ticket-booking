@@ -168,3 +168,29 @@ Report:
 7. Git commits created.
 
 Do not implement frontend booking functionality in this task. Complete the backend API first.
+
+---
+
+## Codex execution record
+
+### TDD evidence
+
+- Red: before implementing the routes/service, `npm test --workspace backend -- --run tests/booking.routes.test.ts tests/booking.service.test.ts` failed as expected: booking routes were missing (404 responses) and `booking.service` could not be imported.
+- Green: after implementation, `npm test --workspace backend -- --run tests/booking.routes.test.ts tests/booking.service.test.ts tests/booking.model.test.ts` passed all 35 targeted tests.
+- The red phase was committed as `c00d85e test: add booking API red tests`; the green implementation and documentation are recorded in the follow-up commit.
+
+### Implementation summary
+
+Added the Booking schema, strict create validator, service, controller, and authenticated routes, then mounted `/api/bookings` in the Express app. Creation derives the owner from the authenticated subject and calculates amount from the event price. Reservation and cancellation use sequential operations inside `mongoose.connection.transaction()`, explicit session propagation, conditional seat updates, and a conditional CONFIRMED-to-CANCELLED state transition. Retrieval is owner-scoped; detail and cancellation permit the owner or current database ADMIN role.
+
+### Verification results (2026-12-13)
+
+- `npm test`: passed. Frontend: 29 tests in 3 files. Backend: 113 tests in 13 files passed; 3 replica-set integration tests skipped because `MONGODB_TEST_URI` was not configured.
+- `npm run typecheck`: passed.
+- `npm run build`: passed.
+- `git diff --check`: passed (Git emitted line-ending conversion notices only).
+- The integration suite contains real rollback, concurrent reservation, and concurrent cancellation checks. They did not run in this environment: no test URI was configured and the attempt to use a temporary local replica set could not connect. No real MongoDB transaction guarantee is claimed from the mocked tests.
+
+### Conversation record scope
+
+This file preserves the complete Task 3.0 request as supplied and the Codex execution/result record for this task. The application does not provide a raw chat-export facility, so this is the repository record of the task prompt and its implementation outcome.
