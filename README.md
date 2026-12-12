@@ -1,6 +1,6 @@
 # Event Ticket Booking System
 
-An apprenticeship project for an event ticket booking system. The React frontend includes routed event, account, bookings, and admin screens. Registration and login connect to the Express authentication API. Event browsing, bookings, and payments are not connected yet.
+An apprenticeship project for an event ticket booking system. The React frontend connects registration, login, event browsing, event details, ticket booking, booking history, and cancellation to the Express API. The admin dashboard is a placeholder without event management controls. Payment processing is not implemented.
 
 ## Requirements
 
