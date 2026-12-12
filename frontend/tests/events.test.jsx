@@ -86,7 +86,7 @@ describe('event listing and details', () => {
     expect(screen.getByText(event.description)).toBeInTheDocument();
     expect(screen.getByText(event.venue)).toBeInTheDocument();
     expect(screen.getByText(/12 September 2030/)).toBeInTheDocument();
-    expect(screen.getByText(/₹\s?1,250\.00/)).toBeInTheDocument();
+    expect(screen.getAllByText(/₹\s?1,250\.00/)).toHaveLength(2);
     expect(screen.getByText('42 seats available')).toBeInTheDocument();
     expect(screen.getByText('300 seats')).toBeInTheDocument();
     expect(fetch.mock.calls[0][0]).toBe(`/api/events/${event._id}`);

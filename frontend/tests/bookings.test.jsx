@@ -43,12 +43,6 @@ function renderAt(path, authenticated = true) {
   return render(<App />);
 }
 
-function eventThen(...remainingResponses) {
-  fetch.mockImplementation((url) => Promise.resolve(url === '/api/events/event-123'
-    ? jsonResponse({ event })
-    : remainingResponses.shift()));
-}
-
 describe('frontend booking flow', () => {
   beforeEach(() => {
     window.sessionStorage.clear();
@@ -158,10 +152,11 @@ describe('frontend booking flow', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/loading bookings/i);
     await act(async () => resolveList(jsonResponse({ bookings: [] })));
     expect(await screen.findByText(/no bookings yet/i)).toBeInTheDocument();
+  });
 
+  it('shows an API error for My Bookings', async () => {
     fetch.mockResolvedValue(jsonResponse({ error: { message: 'Bookings are unavailable.' } }, 500));
-    const reload = screen.getByRole('button', { name: /try again/i });
-    await userEvent.setup().click(reload);
+    renderAt('/bookings');
     expect(await screen.findByRole('alert')).toHaveTextContent(/bookings are unavailable/i);
   });
 
@@ -183,6 +178,7 @@ describe('frontend booking flow', () => {
     await user.click(await screen.findByRole('button', { name: /cancel booking/i }));
     expect(cancellationStarted).toBe(true);
     expect(await screen.findByText('CANCELLED')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: event.title })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /cancel booking/i })).not.toBeInTheDocument();
     expect(fetch.mock.calls.filter(([url]) => url === `/api/bookings/${booking._id}/cancel`)).toHaveLength(1);
   });
