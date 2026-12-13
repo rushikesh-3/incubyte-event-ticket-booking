@@ -149,7 +149,11 @@ describe('authorizeRoles middleware', () => {
     expect(response.body).toEqual({
       error: { code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected error occurred.' },
     });
-    expect(logError).toHaveBeenCalledWith('Unhandled API error');
+    expect(logError).toHaveBeenCalledWith('Unhandled API error', expect.objectContaining({
+      name: 'Error',
+      message: 'private database detail',
+      stack: expect.stringContaining('private database detail'),
+    }));
     expect(response.text).not.toContain('private database detail');
     logError.mockRestore();
   });

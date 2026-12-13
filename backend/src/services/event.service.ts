@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import Event from '../models/event.model';
+import Event, { EventStatus } from '../models/event.model';
 import { ApiError } from '../utils/api-error';
 import type { EventInput, EventUpdateInput } from '../validators/event.validator';
 
@@ -37,6 +37,7 @@ export async function updateEvent(id: string, input: EventUpdateInput) {
 
 export async function deleteEvent(id: string): Promise<void> {
   assertValidId(id);
-  const event = await Event.findByIdAndDelete(id);
+  // Keep the event document so existing bookings can be cancelled safely.
+  const event = await Event.findByIdAndUpdate(id, { $set: { status: EventStatus.CANCELLED } }, { new: true });
   if (!event) throw notFound();
 }

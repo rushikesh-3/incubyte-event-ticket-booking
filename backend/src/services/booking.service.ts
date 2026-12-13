@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import Booking, { BookingStatus } from '../models/booking.model';
-import Event from '../models/event.model';
+import Event, { EventStatus } from '../models/event.model';
 import User, { UserRole } from '../models/user.model';
 import { ApiError } from '../utils/api-error';
 
@@ -23,10 +23,14 @@ function assertValidBookingId(id: string): void {
 }
 
 function sameId(value: unknown, expectedId: string): boolean {
-  if (typeof value === 'object' && value !== null && '_id' in value) {
-    return sameId(value._id, expectedId);
+  let candidate = value;
+  while (typeof candidate === 'object' && candidate !== null && '_id' in candidate) {
+    const nestedId = candidate._id;
+    // Mongoose ObjectId exposes `_id` as itself; stop instead of recursing forever.
+    if (nestedId === candidate) break;
+    candidate = nestedId;
   }
-  return String(value) === expectedId;
+  return String(candidate) === expectedId;
 }
 
 async function assertOwnerOrAdmin(bookingUserId: unknown, userId: string, session?: mongoose.ClientSession): Promise<void> {
@@ -49,6 +53,9 @@ export async function createBooking(userId: string, eventId: string, quantity: n
   return mongoose.connection.transaction(async (session) => {
     const event = await Event.findById(eventId).session(session);
     if (!event) throw new ApiError(404, 'EVENT_NOT_FOUND', 'Event not found.');
+    if (event.status === EventStatus.CANCELLED) {
+      throw new ApiError(409, 'EVENT_CANCELLED', 'Bookings are unavailable for cancelled events.');
+    }
 
     const now = new Date();
     if (new Date(event.eventDate).getTime() <= now.getTime()) {
@@ -57,7 +64,7 @@ export async function createBooking(userId: string, eventId: string, quantity: n
 
     // The predicate and decrement run as one write, so concurrent requests cannot reserve the same seats.
     const reservedEvent = await Event.findOneAndUpdate(
-      { _id: eventId, eventDate: { $gt: now }, availableSeats: { $gte: quantity } },
+      { _id: eventId, status: { $ne: EventStatus.CANCELLED }, eventDate: { $gt: now }, availableSeats: { $gte: quantity } },
       { $inc: { availableSeats: -quantity } },
       { new: true, session },
     );
@@ -120,17 +127,23 @@ export async function cancelBooking(bookingId: string, userId: string) {
       throw new ApiError(409, 'BOOKING_ALREADY_CANCELLED', 'Only confirmed bookings can be cancelled.');
     }
 
-    // `$expr` enforces the capacity ceiling in MongoDB as part of the same atomic update.
-    const restoredEvent = await Event.findOneAndUpdate(
-      {
-        _id: booking.event,
-        $expr: { $lte: [{ $add: ['$availableSeats', booking.quantity] }, '$totalSeats'] },
-      },
-      { $inc: { availableSeats: booking.quantity } },
-      { new: true, session },
-    );
-    if (!restoredEvent) {
-      throw new ApiError(409, 'SEAT_RESTORATION_CONFLICT', 'The reserved seats could not be restored safely.');
+    const event = await Event.findById(booking.event).session(session);
+    // A cancelled event has no active inventory. Keep its seats unchanged while allowing
+    // the owner to close their confirmed booking. A missing legacy event is handled likewise.
+    if (event?.status !== EventStatus.CANCELLED && event) {
+      // `$expr` enforces the capacity ceiling in MongoDB as part of the same atomic update.
+      const restoredEvent = await Event.findOneAndUpdate(
+        {
+          _id: booking.event,
+          status: { $ne: EventStatus.CANCELLED },
+          $expr: { $lte: [{ $add: ['$availableSeats', booking.quantity] }, '$totalSeats'] },
+        },
+        { $inc: { availableSeats: booking.quantity } },
+        { new: true, session },
+      );
+      if (!restoredEvent) {
+        throw new ApiError(409, 'SEAT_RESTORATION_CONFLICT', 'The reserved seats could not be restored safely.');
+      }
     }
 
     return cancelledBooking;

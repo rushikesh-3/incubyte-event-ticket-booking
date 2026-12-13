@@ -101,4 +101,42 @@ describe('booking authentication routes', () => {
     expect(cancellation.status).toBe(200);
     expect(bookingService.cancelBooking).toHaveBeenCalledWith(validEventId, '507f191e810c19729de860ea');
   });
+
+  it('returns a generic cancellation error while logging sanitized server diagnostics', async () => {
+    const failure = new Error(
+      'MongoServerError: failed mongodb+srv://db-user:db-password@cluster.example/db JWT_SECRET=jwt-secret-value Authorization: Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1c2VyIn0.signature-value-long-enough',
+    );
+    failure.name = 'MongoServerError';
+    bookingService.cancelBooking.mockRejectedValue(failure);
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      const response = await request(app)
+        .patch(`/api/bookings/${validEventId}/cancel`)
+        .set('Authorization', `Bearer ${userToken()}`);
+
+      expect(response.status).toBe(500);
+      expect(response.body).toEqual({ error: { code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected error occurred.' } });
+
+      const diagnostics = logError.mock.calls.find(([label]) => label === 'Unhandled API error')?.[1] as {
+        name: string;
+        message: string;
+        stack: string;
+      };
+      expect(diagnostics.name).toBe('MongoServerError');
+      expect(diagnostics.message).toContain('failed');
+      expect(diagnostics.stack).toContain('MongoServerError');
+      const loggedText = JSON.stringify(diagnostics);
+      expect(loggedText).not.toContain('db-password');
+      expect(loggedText).not.toContain('cluster.example');
+      expect(loggedText).not.toContain('mongodb+srv://');
+      expect(loggedText).not.toContain('jwt-secret-value');
+      expect(loggedText).not.toContain('signature-value-long-enough');
+      expect(loggedText).not.toContain('eyJhbGciOiJub25lIn0');
+      expect(loggedText).toContain('[REDACTED');
+      expect(response.text).not.toContain('cluster.example');
+    } finally {
+      logError.mockRestore();
+    }
+  });
 });

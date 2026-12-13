@@ -8,6 +8,12 @@ export interface EventDocument {
   ticketPrice: number;
   totalSeats: number;
   availableSeats: number;
+  status: EventStatus;
+}
+
+export enum EventStatus {
+  ACTIVE = 'ACTIVE',
+  CANCELLED = 'CANCELLED',
 }
 
 const eventSchema = new Schema<EventDocument>(
@@ -19,6 +25,7 @@ const eventSchema = new Schema<EventDocument>(
     ticketPrice: { type: Number, required: true, min: 0 },
     totalSeats: { type: Number, required: true, min: 1, validate: Number.isInteger },
     availableSeats: { type: Number, required: true, min: 0, validate: Number.isInteger },
+    status: { type: String, enum: Object.values(EventStatus), default: EventStatus.ACTIVE, required: true },
   },
   { timestamps: true },
 );

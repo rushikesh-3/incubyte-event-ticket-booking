@@ -5,7 +5,7 @@ import app from '../src/app';
 
 const fakeDb = vi.hoisted(() => ({
   findById: vi.fn(), selectUser: vi.fn(),
-  create: vi.fn(), find: vi.fn(), findEventById: vi.fn(), findByIdAndUpdate: vi.fn(), findByIdAndDelete: vi.fn(),
+  create: vi.fn(), find: vi.fn(), findEventById: vi.fn(), findByIdAndUpdate: vi.fn(),
   role: 'ADMIN' as string,
 }));
 
@@ -14,9 +14,10 @@ vi.mock('../src/models/user.model', () => ({
   default: { findById: fakeDb.findById },
 }));
 vi.mock('../src/models/event.model', () => ({
+  EventStatus: { ACTIVE: 'ACTIVE', CANCELLED: 'CANCELLED' },
   default: {
     create: fakeDb.create, find: fakeDb.find, findById: fakeDb.findEventById,
-    findByIdAndUpdate: fakeDb.findByIdAndUpdate, findByIdAndDelete: fakeDb.findByIdAndDelete,
+    findByIdAndUpdate: fakeDb.findByIdAndUpdate,
   },
 }));
 
@@ -43,7 +44,6 @@ describe('event management API', () => {
     fakeDb.find.mockReset().mockResolvedValue([ { _id: validId, ...validEvent, availableSeats: 100 } ]);
     fakeDb.findEventById.mockReset().mockImplementation(async (id: string) => id === validId ? ({ _id: id, ...validEvent, availableSeats: 100 }) : null);
     fakeDb.findByIdAndUpdate.mockReset().mockImplementation(async (_id: string, update: object) => ({ _id: validId, ...validEvent, ...update, availableSeats: 100 }));
-    fakeDb.findByIdAndDelete.mockReset().mockResolvedValue({ _id: validId });
   });
 
   afterEach(() => {
@@ -96,9 +96,14 @@ describe('event management API', () => {
     expect(invalidSeats.status).toBe(400);
   });
 
-  it('deletes an event', async () => {
+  it('cancels an event without deleting its record', async () => {
     const response = await request(app).delete(`/api/events/${validId}`).set('Authorization', `Bearer ${adminToken()}`);
     expect(response.status).toBe(204);
+    expect(fakeDb.findByIdAndUpdate).toHaveBeenCalledWith(
+      validId,
+      { $set: { status: 'CANCELLED' } },
+      { new: true },
+    );
   });
 
   it('returns 404 for missing events and 400 for malformed IDs', async () => {
@@ -111,8 +116,8 @@ describe('event management API', () => {
 
   it('returns 404 when updating or deleting a missing event', async () => {
     fakeDb.findByIdAndUpdate.mockResolvedValue(null);
-    fakeDb.findByIdAndDelete.mockResolvedValue(null);
     const update = await request(app).patch(`/api/events/${validId}`).set('Authorization', `Bearer ${adminToken()}`).send({ title: 'Updated' });
+    fakeDb.findByIdAndUpdate.mockResolvedValueOnce(null);
     const deletion = await request(app).delete(`/api/events/${validId}`).set('Authorization', `Bearer ${adminToken()}`);
     expect(update.status).toBe(404);
     expect(deletion.status).toBe(404);

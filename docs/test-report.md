@@ -6,7 +6,7 @@ This file records results from commands actually run against the project.
 
 - Date: 2026-12-13
 - Frontend tests: `npm test` passed — 50 tests across 5 files.
-- Backend tests: `npm test` passed — 113 tests across 13 files; 3 replica-set integration tests were skipped because `MONGODB_TEST_URI` was not configured.
+- Backend tests: `npm test` passed — 118 tests across 14 files; 3 replica-set integration tests were skipped because `MONGODB_TEST_URI` was not configured.
 - Backend type check: `npm run typecheck` passed.
 - Frontend production build: `npm run build` passed.
 - Whitespace validation: `git diff --check` passed.
@@ -35,3 +35,15 @@ This file records results from commands actually run against the project.
 - `git diff --check`: passed.
 - Admin test coverage: listing details; loading, empty, and API errors; client and backend create validation; successful create with payload exclusion of `availableSeats`; edit prepopulation/PATCH; confirmed delete and cancelled confirmation; USER and unauthenticated route denial; 401 session clearing/redirect.
 - Tests use mocked fetch. No live backend/database integration was run.
+
+## Admin account promotion CLI
+
+- TDD targeted tests: `npm test --workspace backend -- --run tests/promote-admin.test.ts` passed — 5 tests for normalized role-only promotion, nonexistent user, invalid email, update failure, and connection failure/cleanup.
+- The initial red run failed because the promotion CLI module did not exist. The targeted suite passed after implementation.
+- Full suite: `npm test` passed — frontend 50 tests; backend 118 tests passed and 3 replica-set integration tests skipped because `MONGODB_TEST_URI` was not configured.
+- An earlier `npm test` run executed concurrently with typecheck/build and had one registration-test timeout; the standalone rerun passed all suites.
+- `npm run typecheck`: passed.
+- `npm run build`: passed.
+- `git diff --check`: passed.
+- CLI checks: running `npm run promote-admin --workspace backend` without an email printed the usage message and exited with status 1; passing `not-an-email` printed a validation error and exited with status 1 before attempting a database connection. No credential values were printed.
+- No user was promoted and no live database connection was made as part of these mocked tests.

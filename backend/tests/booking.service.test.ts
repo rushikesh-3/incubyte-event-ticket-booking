@@ -5,7 +5,7 @@ const eventModel = vi.hoisted(() => ({ findById: vi.fn(), findOneAndUpdate: vi.f
 const bookingModel = vi.hoisted(() => ({ create: vi.fn(), find: vi.fn(), findById: vi.fn(), findOneAndUpdate: vi.fn() }));
 const userModel = vi.hoisted(() => ({ findById: vi.fn() }));
 
-vi.mock('../src/models/event.model', () => ({ default: eventModel }));
+vi.mock('../src/models/event.model', () => ({ EventStatus: { ACTIVE: 'ACTIVE', CANCELLED: 'CANCELLED' }, default: eventModel }));
 vi.mock('../src/models/booking.model', () => ({ BookingStatus: { CONFIRMED: 'CONFIRMED', CANCELLED: 'CANCELLED' }, default: bookingModel }));
 vi.mock('../src/models/user.model', () => ({ UserRole: { USER: 'USER', ADMIN: 'ADMIN' }, default: userModel }));
 
@@ -16,7 +16,7 @@ const otherUserId = '507f191e810c19729de860eb';
 const eventId = '507f1f77bcf86cd799439011';
 const bookingId = '507f1f77bcf86cd799439012';
 const fakeSession = { marker: 'unit-test-session' } as unknown as ClientSession;
-const futureEvent = { _id: eventId, ticketPrice: 25, eventDate: new Date('2099-05-20T12:00:00.000Z'), totalSeats: 10, availableSeats: 8 };
+const futureEvent = { _id: eventId, ticketPrice: 25, eventDate: new Date('2099-05-20T12:00:00.000Z'), totalSeats: 10, availableSeats: 8, status: 'ACTIVE' };
 const confirmedBooking = { _id: bookingId, user: userId, event: eventId, quantity: 2, totalAmount: 50, status: 'CONFIRMED' };
 
 function makeQuery<T>(result: T) {
@@ -51,7 +51,7 @@ describe('booking service', () => {
     expect(eventModel.findById).toHaveBeenCalledWith(eventId);
     expect(eventModel.findById.mock.results[0].value.session).toHaveBeenCalledWith(fakeSession);
     expect(eventModel.findOneAndUpdate).toHaveBeenCalledWith(
-      { _id: eventId, eventDate: { $gt: expect.any(Date) }, availableSeats: { $gte: 2 } },
+      { _id: eventId, status: { $ne: 'CANCELLED' }, eventDate: { $gt: expect.any(Date) }, availableSeats: { $gte: 2 } },
       { $inc: { availableSeats: -2 } },
       { new: true, session: fakeSession },
     );
@@ -76,6 +76,14 @@ describe('booking service', () => {
     eventModel.findById.mockReturnValue(makeQuery({ ...futureEvent, eventDate: new Date('2000-01-01') }));
     await expect(createBooking(userId, eventId, 1)).rejects.toMatchObject({ statusCode: 400, code: 'EVENT_HAS_PASSED' });
     expect(eventModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects new bookings for a cancelled event', async () => {
+    eventModel.findById.mockReturnValue(makeQuery({ ...futureEvent, status: 'CANCELLED' }));
+
+    await expect(createBooking(userId, eventId, 1)).rejects.toMatchObject({ statusCode: 409, code: 'EVENT_CANCELLED' });
+    expect(eventModel.findOneAndUpdate).not.toHaveBeenCalled();
+    expect(bookingModel.create).not.toHaveBeenCalled();
   });
 
   it('rejects a conditional seat update when there are insufficient seats', async () => {
@@ -143,10 +151,36 @@ describe('booking service', () => {
       { new: true, session: fakeSession },
     );
     expect(eventModel.findOneAndUpdate).toHaveBeenCalledWith(
-      { _id: eventId, $expr: { $lte: [{ $add: ['$availableSeats', 2] }, '$totalSeats'] } },
+      { _id: eventId, status: { $ne: 'CANCELLED' }, $expr: { $lte: [{ $add: ['$availableSeats', 2] }, '$totalSeats'] } },
       { $inc: { availableSeats: 2 } },
       { new: true, session: fakeSession },
     );
+  });
+
+  it('cancels a confirmed booking for a cancelled event without restoring seats', async () => {
+    eventModel.findById.mockReturnValue(makeQuery({ ...futureEvent, status: 'CANCELLED' }));
+
+    await expect(cancelBooking(bookingId, userId)).resolves.toMatchObject({ status: 'CANCELLED' });
+
+    expect(eventModel.findById).toHaveBeenCalledWith(eventId);
+    const eventQuery = eventModel.findById.mock.results[0].value;
+    expect(eventQuery.session).toHaveBeenCalledWith(fakeSession);
+    expect(bookingModel.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: bookingId, status: 'CONFIRMED' },
+      { $set: { status: 'CANCELLED' } },
+      { new: true, session: fakeSession },
+    );
+    expect(eventModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('recognizes a Mongoose ObjectId owner without recurring through its self-referencing _id', async () => {
+    bookingModel.findById.mockReturnValue(makeQuery({
+      ...confirmedBooking,
+      user: new mongoose.Types.ObjectId(userId),
+    }));
+
+    await expect(cancelBooking(bookingId, userId)).resolves.toMatchObject({ status: 'CANCELLED' });
+    expect(userModel.findById).not.toHaveBeenCalled();
   });
 
   it('allows an ADMIN to cancel another user booking and reads the role in the transaction session', async () => {
@@ -192,7 +226,19 @@ describe('booking service', () => {
     await expect(cancelBooking(bookingId, userId)).rejects.toMatchObject({ statusCode: 409, code: 'SEAT_RESTORATION_CONFLICT' });
     expect(bookingModel.findOneAndUpdate).toHaveBeenCalled();
     expect(eventModel.findOneAndUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ $expr: expect.any(Object) }), expect.any(Object), { new: true, session: fakeSession },
+      expect.objectContaining({ $expr: expect.any(Object), status: { $ne: 'CANCELLED' } }), expect.any(Object), { new: true, session: fakeSession },
+    );
+  });
+
+  it('propagates seat restoration database errors through the transaction callback', async () => {
+    const databaseError = Object.assign(new Error('seat restoration update failed'), { name: 'MongoServerError' });
+    eventModel.findOneAndUpdate.mockRejectedValue(databaseError);
+
+    await expect(cancelBooking(bookingId, userId)).rejects.toBe(databaseError);
+    expect(eventModel.findOneAndUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ $expr: expect.any(Object), status: { $ne: 'CANCELLED' } }),
+      { $inc: { availableSeats: 2 } },
+      { new: true, session: fakeSession },
     );
   });
 });
