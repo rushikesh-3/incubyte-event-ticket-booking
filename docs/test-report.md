@@ -5,7 +5,7 @@ This file records results from commands actually run against the project.
 ## Latest run
 
 - Date: 2026-12-13
-- Frontend tests: `npm test` passed — 39 tests across 4 files.
+- Frontend tests: `npm test` passed — 50 tests across 5 files.
 - Backend tests: `npm test` passed — 113 tests across 13 files; 3 replica-set integration tests were skipped because `MONGODB_TEST_URI` was not configured.
 - Backend type check: `npm run typecheck` passed.
 - Frontend production build: `npm run build` passed.
@@ -24,3 +24,14 @@ This file records results from commands actually run against the project.
 - Automated checks: this run's `npm test` passed 39 frontend tests and 113 backend tests; 3 MongoDB replica-set integration tests were skipped because `MONGODB_TEST_URI` was unset. Frontend tests mock fetch; backend integration behavior was not established.
 - Admin UI inspection: the frontend has no admin event listing, create, edit, or delete interface. `AdminDashboardPage` is a placeholder. Backend event CRUD routes exist and require ADMIN authorization, but no admin UI was added in this verification task.
 - Results: `npm run typecheck`, `npm run build`, and `git diff --check` passed. No application code or live database data was changed during verification.
+
+## Task 7.0 admin event management
+
+- Date: 2026-12-13
+- Frontend tests: `npm test` passed — 50 tests across 5 files, including 11 mocked admin event management tests.
+- Backend tests: `npm test` passed — 113 tests across 13 files; 3 replica-set integration tests skipped because `MONGODB_TEST_URI` was not configured.
+- `npm run typecheck`: passed.
+- `npm run build`: passed.
+- `git diff --check`: passed.
+- Admin test coverage: listing details; loading, empty, and API errors; client and backend create validation; successful create with payload exclusion of `availableSeats`; edit prepopulation/PATCH; confirmed delete and cancelled confirmation; USER and unauthenticated route denial; 401 session clearing/redirect.
+- Tests use mocked fetch. No live backend/database integration was run.
